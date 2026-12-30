@@ -23,4 +23,7 @@ Credits
   grass pictures all come from Poly Haven (polyhaven.com), licence CC0 (public domain).
   Raptor: the raptor.fbx model supplied for the game, slimmed down and given a simpler skeleton;
   its running, jumping and biting are done by code. Check that model's own licence before sharing the game.
+  Pterosaurs: the "yilong" model downloaded from cadnav.com (www.cadnav.com), given a simpler skeleton;
+  their flying is done by code. That site's terms allow use as part of a project with the source
+  named, as here, and forbid passing on the model by itself.
   3D engine: three.js r128, MIT licence.

@@ -173,10 +173,16 @@ function updatePteros(dt) {
       p.pos.lerp(tmp2, Math.min(1, dt * (p.swoop > 0 ? 1.6 : 1.2)));
       if (p.pos.distanceTo(tmp2.copy(P.pos).setY(P.pos.y + 2.4)) < 2.6 && state === 'play') { hurt(p.pos.x, p.pos.z); p.swoop = .9; }
     }
-    p.m.group.position.copy(p.pos);
-    const vx = p.pos.x - old.x, vz = p.pos.z - old.z;
-    if (Math.hypot(vx, vz) > .001) p.m.group.rotation.y = Math.atan2(-vx, -vz);
-    p.m.flap(time + i);
+    // Head the way it is going, nose along the climb or dive, and bank into the turn
+    const g = p.m.group, vx = p.pos.x - old.x, vz = p.pos.z - old.z, run = Math.hypot(vx, vz), k = Math.min(1, dt * 4);
+    g.position.copy(p.pos);
+    if (run > .001) {
+      const yaw = Math.atan2(-vx, -vz), turn = angDiff(g.rotation.y, yaw);
+      g.rotation.y = yaw;
+      g.rotation.z += (clamp(turn / dt * .5, -.7, .7) - g.rotation.z) * k;
+      g.rotation.x += (clamp(Math.atan2(p.pos.y - old.y, run), -.8, .8) - g.rotation.x) * k;
+    }
+    p.m.fly(time + i * 1.7, p.swoop > .9 ? 1 : 0, p.burnt > 0 || p.swoop > .9 ? 0 : .5 + .5 * Math.sin(time * .35 + i * 2));
   }
 }
 // Everything the fire can catch, as { pos, hit() }

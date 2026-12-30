@@ -2,31 +2,45 @@
 // ============================================================================
 // creatures.js — the dinosaurs, pterodactyls and the things lying about the world
 // ============================================================================
-// The raptor arrives as packed arrays in RAPTOR (js/raptor.js): a skinned body, rigid teeth, claws and tongue,
-// and a skeleton of 33 bones whose rest rotations are all zero, so that turning a bone about x, y or z means
-// the same thing everywhere: x pitches (positive lifts whatever lies ahead of the joint), y yaws, z rolls.
+// The raptor (RAPTOR, js/raptor.js) and the pterosaur (PTERO, js/ptero.js) arrive as packed arrays: a skinned body,
+// rigid eyes, teeth, claws and tongue, and a small skeleton whose rest rotations are all zero, so that turning a
+// bone about x, y or z means the same thing everywhere: x pitches (positive lifts whatever lies ahead of the
+// joint), y yaws, z rolls. Both face -z.
 const PLAYER_LOOK = { skin: 'raptor_skin', scale: .85, detail: true };
 const RAPTOR_LOOK = { skin: 'raptor_skin2', scale: .45, detail: false };
-let hideNormal, raptorParts;
-const raptorMats = {};
+const PTERO_SCALE = 1.9;                           // wings about 7 m from tip to tip
+let hideNormal, raptorParts, pteroParts;
+const raptorMats = {}, pteroMats = {};
 function unpack(text, Type) { const bin = atob(text), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Type(u.buffer); }
+function skinnedGeo(d) {                           // up to four bones pull on each vertex
+  const BA = THREE.BufferAttribute, g = new THREE.BufferGeometry(), w8 = unpack(d.sw, Uint8Array), w = new Float32Array(w8.length);
+  for (let i = 0; i < w8.length; i += 4) { const s = w8[i] + w8[i + 1] + w8[i + 2] + w8[i + 3] || 1; for (let k = 0; k < 4; k++) w[i + k] = w8[i + k] / s; }
+  g.setAttribute('position', new BA(unpack(d.pos, Float32Array), 3)); g.setAttribute('normal', new BA(unpack(d.nor, Int8Array), 3, true)); g.setAttribute('uv', new BA(unpack(d.uv, Float32Array), 2));
+  g.setAttribute('skinIndex', new BA(new Uint16Array(unpack(d.si, Uint8Array)), 4)); g.setAttribute('skinWeight', new BA(w, 4)); g.setIndex(new BA(unpack(d.idx, Uint32Array), 1));
+  return g;
+}
+function rigidGeo(d) {                             // every vertex follows a single bone
+  const BA = THREE.BufferAttribute, g = new THREE.BufferGeometry(), bone = unpack(d.bone, Uint8Array), si = new Uint16Array(bone.length * 4), sw = new Float32Array(bone.length * 4);
+  for (let i = 0; i < bone.length; i++) { si[i * 4] = bone[i]; sw[i * 4] = 1; }
+  g.setAttribute('position', new BA(unpack(d.pos, Float32Array), 3)); g.setAttribute('skinIndex', new BA(si, 4)); g.setAttribute('skinWeight', new BA(sw, 4)); g.setIndex(new BA(unpack(d.idx, Uint32Array), 1));
+  if (d.uv) g.setAttribute('uv', new BA(unpack(d.uv, Float32Array), 2));
+  g.computeVertexNormals(); return g;
+}
 function raptorGeometry() {
-  if (raptorParts) return raptorParts;
-  const BA = THREE.BufferAttribute;
-  const skinned = d => {
-    const g = new THREE.BufferGeometry(), w8 = unpack(d.sw, Uint8Array), w = new Float32Array(w8.length);
-    for (let i = 0; i < w8.length; i += 4) { const s = w8[i] + w8[i + 1] + w8[i + 2] + w8[i + 3] || 1; for (let k = 0; k < 4; k++) w[i + k] = w8[i + k] / s; }
-    g.setAttribute('position', new BA(unpack(d.pos, Float32Array), 3)); g.setAttribute('normal', new BA(unpack(d.nor, Int8Array), 3, true)); g.setAttribute('uv', new BA(unpack(d.uv, Float32Array), 2));
-    g.setAttribute('skinIndex', new BA(new Uint16Array(unpack(d.si, Uint8Array)), 4)); g.setAttribute('skinWeight', new BA(w, 4)); g.setIndex(new BA(unpack(d.idx, Uint32Array), 1));
-    return g;
-  };
-  const rigid = d => {                             // every vertex follows a single bone
-    const g = new THREE.BufferGeometry(), bone = unpack(d.bone, Uint8Array), si = new Uint16Array(bone.length * 4), sw = new Float32Array(bone.length * 4);
-    for (let i = 0; i < bone.length; i++) { si[i * 4] = bone[i]; sw[i * 4] = 1; }
-    g.setAttribute('position', new BA(unpack(d.pos, Float32Array), 3)); g.setAttribute('skinIndex', new BA(si, 4)); g.setAttribute('skinWeight', new BA(sw, 4)); g.setIndex(new BA(unpack(d.idx, Uint32Array), 1));
-    g.computeVertexNormals(); return g;
-  };
-  return raptorParts = { body: skinned(RAPTOR.body), eyes: skinned(RAPTOR.eyes), teeth: rigid(RAPTOR.teeth), nails: rigid(RAPTOR.nails), tongue: rigid(RAPTOR.tongue) };
+  return raptorParts = raptorParts || { body: skinnedGeo(RAPTOR.body), eyes: skinnedGeo(RAPTOR.eyes), teeth: rigidGeo(RAPTOR.teeth), nails: rigidGeo(RAPTOR.nails), tongue: rigidGeo(RAPTOR.tongue) };
+}
+function pteroGeometry() {
+  return pteroParts = pteroParts || { body: skinnedGeo(PTERO.body), eyes: rigidGeo(PTERO.eyes), teeth: rigidGeo(PTERO.teeth), nails: rigidGeo(PTERO.nails), tongue: rigidGeo(PTERO.tongue) };
+}
+// The skeleton of one creature: a group holding the bones, the bones by name, and add(geometry, material) to hang a skinned mesh on them
+function makeRig(data, scale) {
+  const group = new THREE.Group(), B = {};
+  const bones = data.bones.map(b => { const o = new THREE.Bone(); o.name = b.name; o.position.fromArray(b.pos); B[b.name] = o; return o; });
+  data.bones.forEach((b, i) => { if (b.parent >= 0) bones[b.parent].add(bones[i]); });
+  const skeleton = new THREE.Skeleton(bones, data.bones.map(b => new THREE.Matrix4().makeTranslation(-b.world[0], -b.world[1], -b.world[2])));
+  group.add(bones[0]); group.scale.setScalar(scale);
+  const add = (geo, mat) => { const m = new THREE.SkinnedMesh(geo, mat); m.castShadow = true; m.frustumCulled = false; group.add(m); m.bind(skeleton, new THREE.Matrix4()); };
+  return { group, B, add };
 }
 function setupCreatures() {
   hideNormal = tiled('tex_mud_cracked_dry_03_n', 7, 7);
@@ -37,15 +51,14 @@ function setupCreatures() {
     nails: std({ color: C('#241d16'), roughness: .35, skinning: true }),
     tongue: std({ color: C('#a8475a'), roughness: .3, skinning: true })
   });
+  Object.assign(pteroMats, {
+    skin: std({ map: TEX.ptero_skin, normalMap: TEX.ptero_n, roughness: .6, envMapIntensity: .7, skinning: true, side: THREE.DoubleSide }),
+    eyes: std({ map: TEX.ptero_eye, roughness: .05, envMapIntensity: 1.2, skinning: true })
+  });
 }
 // Build one raptor. Returns the scene object, a mouth marker (for fire), the rocket pack and a pose() function.
 function makeRaptor(look) {
-  const parts = raptorGeometry(), group = new THREE.Group(), B = {};
-  const bones = RAPTOR.bones.map(b => { const o = new THREE.Bone(); o.name = b.name; o.position.fromArray(b.pos); B[b.name] = o; return o; });
-  RAPTOR.bones.forEach((b, i) => { if (b.parent >= 0) bones[b.parent].add(bones[i]); });
-  const skeleton = new THREE.Skeleton(bones, RAPTOR.bones.map(b => new THREE.Matrix4().makeTranslation(-b.world[0], -b.world[1], -b.world[2])));
-  group.add(bones[0]); group.scale.setScalar(look.scale);
-  const add = (geo, mat) => { const m = new THREE.SkinnedMesh(geo, mat); m.castShadow = true; m.frustumCulled = false; group.add(m); m.bind(skeleton, new THREE.Matrix4()); };
+  const parts = raptorGeometry(), { group, B, add } = makeRig(RAPTOR, look.scale);
   add(parts.body, raptorMats[look.skin]); add(parts.eyes, raptorMats.eyes); add(parts.teeth, raptorMats.teeth); add(parts.nails, raptorMats.nails);
   if (look.detail) add(parts.tongue, raptorMats.tongue);
   const world = n => RAPTOR.bones.find(b => b.name === n).world;
@@ -94,24 +107,30 @@ function makeRaptor(look) {
   return { group, mouth, pack, pose };
 }
 
+// Build one pterosaur. fly(t, open, glide) poses it: t runs the wingbeat, open 0..1 opens the beak, glide 0..1 holds the wings out.
 function makePtero() {
-  const g = new THREE.Group(), hide = std({ color: C('#7d6248'), normalMap: hideNormal, roughness: .65, side: THREE.DoubleSide }), wingMat = std({ color: C('#5a4030'), roughness: .7, side: THREE.DoubleSide });
-  g.add(new THREE.Mesh(loft([[0, .9, .02, .02], [0, .5, .13, .13], [.05, 0, .2, .2], [.15, -.4, .11, .11], [.2, -.6, .03, .03]], 10, 14), hide));
-  const hd = new THREE.Mesh(new THREE.SphereGeometry(.16, 10, 8), hide); hd.position.set(0, .28, -.68); g.add(hd);
-  const beak = new THREE.Mesh(new THREE.ConeGeometry(.08, .8, 8), std({ color: C('#cfae68'), roughness: .5 })); beak.rotation.x = -Math.PI / 2; beak.position.set(0, .24, -1.2); g.add(beak);
-  const crest = new THREE.Mesh(new THREE.ConeGeometry(.06, .6, 6), std({ color: C('#b8432c'), roughness: .5 })); crest.rotation.x = Math.PI / 2 + .5; crest.position.set(0, .45, -.4); g.add(crest);
-  const wingGeo = new THREE.BufferGeometry();
-  wingGeo.setAttribute('position', new THREE.Float32BufferAttribute([0,0,-.3, 0,0,.5, 1.2,0,-.4,  0,0,.5, 1.2,0,.45, 1.2,0,-.4,  1.2,0,-.4, 1.2,0,.45, 2.5,0,.05], 3));
-  wingGeo.computeVertexNormals();
-  const wings = [];
-  for (const s of [-1, 1]) {
-    const w = new THREE.Group(); w.position.set(s * .14, .12, 0); w.scale.x = s;
-    const m = new THREE.Mesh(wingGeo, wingMat); m.castShadow = true; w.add(m);
-    const arm = new THREE.Mesh(new THREE.CylinderGeometry(.035, .025, 2.5, 6), hide); arm.rotation.z = Math.PI / 2; arm.position.set(1.25, .01, -.3); arm.rotation.y = -.14; w.add(arm);
-    g.add(w); wings.push(w);
+  const parts = pteroGeometry(), { group, B, add } = makeRig(PTERO, PTERO_SCALE);
+  add(parts.body, pteroMats.skin); add(parts.eyes, pteroMats.eyes); add(parts.teeth, raptorMats.teeth); add(parts.nails, raptorMats.nails); add(parts.tongue, raptorMats.tongue);
+  group.rotation.order = 'YXZ';                    // heading, then nose up or down, then banking
+  const rootY = B.root.position.y;
+  function fly(t, open = 0, glide = 0) {
+    const ph = t * 5, beat = 1 - .85 * glide, up = Math.max(0, Math.cos(ph)) * beat;   // up: how fast the wing is rising
+    // The beat runs out along the wing as a wave, so each joint lags the one before it; rising wings fold and sweep back a little
+    const wave = lag => Math.sin(ph - lag) * beat;
+    for (const [S, d] of [['L', -1], ['R', 1]]) {
+      B['arm' + S].rotation.set(0, -d * .1 * up, d * (.5 * wave(0) + .1 + .12 * glide));
+      B['fore' + S].rotation.set(0, -d * .22 * up, d * (.3 * wave(.7) - .12));
+      B['hand' + S].rotation.set(0, -d * .3 * up, d * .28 * wave(1.3));
+      B['tipA' + S].rotation.z = d * .12 * wave(1.8); B['tipB' + S].rotation.z = d * .12 * wave(2.2); B['tipC' + S].rotation.z = d * .14 * wave(2.6);
+      B['thigh' + S].rotation.x = -.12 + .05 * wave(1); B['foot' + S].rotation.x = -.2;
+    }
+    B.root.position.y = rootY - .07 * wave(.4);    // the body rises as the wings push down
+    B.spine.rotation.x = .04 * wave(.4); B.chest.rotation.x = -.05 * wave(.4);
+    B.neck1.rotation.x = .1 + .04 * wave(.9); B.neck2.rotation.x = .06; B.neck3.rotation.x = -.1; B.head.rotation.x = -.14 - .05 * wave(.9) + .1 * open;
+    B.jaw.rotation.x = -.4 * open;
+    for (let i = 1; i <= 4; i++) { const b = B['tail' + i]; b.rotation.x = .05 * wave(.6 + i * .5); b.rotation.y = .06 * Math.sin(t * 1.3 - i * .6); }
   }
-  g.scale.setScalar(2.2);
-  return { group: g, flap: t => { const f = Math.sin(t * 7) * .5 + .12; wings[0].rotation.z = -f; wings[1].rotation.z = f; } };
+  return { group, fly };
 }
 
 // ---------------------------------------------------------------- things to find
